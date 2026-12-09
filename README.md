@@ -11,13 +11,13 @@ EMPRES predicts gene expression, as log10(1 + TPM), from the DNA sequence around
 | EMPRES 4 | a2z embeddings | 925 |
 
 The models are trained and evaluated by 5-fold cross-validation on the PhytoExpr data: 589,125 genes from 17 species, using PhytoExpr's `group_for_cross_validation` folds. They are then used to predict:
-- **SIEVE**: the *Brachypodium distachyon* BD21-3 mutant population;
-- **Test species**: 10 species not used in training.
+- **Test species**: 10 species not used in training;
+- **SIEVE**: the *Brachypodium distachyon* BD21-3 mutant population.
 
 ## Repository layout
 
-- `Data_processing/` builds the PlantCaduceus and a2z embeddings and makes the EMPRES 1-4 predictions for SIEVE and the test species from `.h5` embedding files.
-- `Scripts/` trains and evaluates EMPRES, builds the one-hot inputs for EMPRES 0, makes the EMPRES 0 predictions for SIEVE and the test species, and validates the test-species predictions of all seven models. The training, testing and prediction scripts work for all five types.
+- `Data_processing/` builds the PlantCaduceus and a2z embeddings and makes the EMPRES 1-4 predictions for the test species and SIEVE from `.h5` embedding files.
+- `Scripts/` trains and evaluates EMPRES, builds the one-hot inputs for EMPRES 0, makes the EMPRES 0 predictions for the test species and SIEVE, and validates the test-species predictions of all seven models. The training, testing and prediction scripts work for all five types.
 
 ## Conventions
 
@@ -65,7 +65,26 @@ Repeat steps 1-4 for every EMPRES type and every fold.
 
 `utils_PC_a2z.py` is the shared library for all `Scripts/` Python files: the datasets, the model classes, `EMPRES_CONFIG` (input files and model class per type) and the evaluation helpers.
 
-### 3. SIEVE population (*B. distachyon* BD21-3 mutants)
+### 3. Test species (10 species not used in training)
+
+**EMPRES 1-4 predictions (`Data_processing/`)**
+1. `python prepare.sequences.review.py`: cuts the TSS/TTS sequences in `data.review.csv` into model-sized chunks per species (`caduceus.sequences.<species>.tsv`, `a2z.sequences.<species>.tsv`).
+2. `python make.review.embedding.caduceus.py`: computes the PlantCaduceus embeddings per species into `embeddings.<species>.caduceus.h5`.
+3. `python make.review.embedding.a2z.py`: computes the a2z embeddings and predictions per species into `embeddings.<species>.a2z.h5`.
+4. `python generate_review_predictions_hd5.py`: predicts every test-species sequence with the top-5 models of all five folds. Writes `predictions_<species>_{none,pred,emb,a2z}.tsv`, with 5 rows per sequence (one per fold) keyed by `gene-transcript`.
+   - The key is stored in 40 bytes, so longer keys (Vigna unguiculata) are shortened to their first 40 bytes.
+
+**EMPRES 0 predictions and validation (`Scripts/`)**
+
+5. `python Test_species_OHE_seqs_efficient.py --data_file data.review.csv --out_dir <test_OHE> [--chunk_size 10000] [--expected_rows N]`: cuts and one-hot encodes the TSS/TTS windows in the same way as SIEVE step 7 (section 4). Writes `tss_OHE.npy`/`tts_OHE.npy`, `tss_sequences.npy`/`tts_sequences.npy`, `clean_metadata_exact_10000_original_5000_extracted.csv` (sorted by `array_index`) and per-species reports.
+6. `python generate_predictions_new_test_species.py --data_dir <test_OHE> --out_dir <models> --save_dir <results> --phyto_pred_file <reviews_pred_out_modelBC.csv> --top_x 5 --EMPRES_type 0 [--join_only]`: predicts every test-species sequence with the top-5 models of each fold. Writes one ensemble column per fold to `EMPRES_{type}_pred_new_test_species.csv`, then joins it onto the PhytoExpr test-species predictions on (gene, species, transcript) as `..._with_PhytoExpr.csv`.
+   - `--join_only` redoes only the join.
+   - `generate_predictions_new_test_species_from_Hai.py` takes the same options but writes only the standalone file (all metadata columns kept). It was written for last year's PhytoExpr-derived rows, which could not be joined safely.
+7. `python consolidate_test_species_predictions.py --input_dir <EMPRES1-4_predictions> --base_file <results>/EMPRES_0_pred_new_test_species_with_PhytoExpr.csv [--output_dir D] [--empres0_file F] [--key_bytes 40]`: adds the EMPRES 1-4 predictions from step 4 to the EMPRES 0 + PhytoExpr file from step 6. For each EMPRES 1-4 type and fold, the prediction is the mean of the fold's top-5 models, as for EMPRES 0. Rows are linked through the `gene-transcript` key, matched exactly or, for keys shortened to 40 bytes, on their first 40 bytes; keys that cannot be linked unambiguously are reported. Writes `EMPRES_{1-4}_pred_new_test_species.csv` and `EMPRES_all_models_pred_new_test_species_with_PhytoExpr.csv`, which holds all seven models.
+8. `python add_median_TPM_test_species.py --review data.review.csv --zip "10 species.zip" [--out_csv F] [--out_dir D] [--new_col median_TPM_runs]`: the `median_TPM` column of `data.review.csv` holds the mean TPM across RNA-seq runs. This script computes the median across runs for each gene from the per-run TPM tables in the zip (one `<Genus_species>_TPM.csv` per species), matching genes on species and exact gene ID, and stops if any gene cannot be matched. Writes a copy of `data.review.csv` with the median as a new column (`data.review.median_TPM.csv`) and a `median_TPM_check/` folder with the per-gene table `gene_mean_median_TPM.csv`, a per-species summary, a log and a figure of the mean and median distributions.
+9. `python validate_predictions_new_test_species_all_models.py --save_dir <results> --obs_table median_TPM_check/gene_mean_median_TPM.csv [--obs_col median_TPM] [--joined_file F] [--out_file F]`: scores PhytoExpr B, PhytoExpr C and EMPRES 0-4 on the all-models file against log10(1 + median TPM across runs), taken from `--obs_table`. Scoring is at gene level: the predictions of a gene's transcripts are averaged, so each gene counts once. MSE and Pearson r are computed per fold and for the mean of the five folds, per species and as the mean of the 10 per-species values. Writes `validation_test_species_all_models.csv`.
+
+### 4. SIEVE population (*B. distachyon* BD21-3 mutants)
 
 **Sequences and EMPRES 1-4 predictions (`Data_processing/`)**
 1. `python make.bd.data.py`: builds `data.bd.csv` from the BD21-3 genome (FASTA), the gene annotation (GFF3), the mutant-line SNP calls and `gene.id.translation.tsv`. It has one row per distinct TSS/TTS sequence (haplotype) of each transcript; heterozygous calls are kept as IUPAC codes, and the lines carrying the sequence are listed, separated by spaces, in `group_for_cross_validation`.
@@ -82,25 +101,6 @@ Repeat steps 1-4 for every EMPRES type and every fold.
    - `--phyto_data_csv` must be the training `data.csv`, which supplies the CV groups.
    - EMPRES 1-4 would also run here (`--global_stats_dir <npy_files>`), but no SIEVE embeddings in `.npy` form are produced in this repository.
 9. `Rscript 1_Validating_predictions.R`: compares the PhytoExpr and EMPRES SIEVE predictions with measured expression in the population: control lines, and mutant-minus-control differences adjusted for PEER factors and principal components. Input paths and model files are set at the top of the script; EMPRES 0 has to be added to `empres_files` and `model_names`.
-
-### 4. Test species (10 species not used in training)
-
-**EMPRES 1-4 predictions (`Data_processing/`)**
-1. `python prepare.sequences.review.py`: cuts the TSS/TTS sequences in `data.review.csv` into model-sized chunks per species (`caduceus.sequences.<species>.tsv`, `a2z.sequences.<species>.tsv`).
-2. `python make.review.embedding.caduceus.py`: computes the PlantCaduceus embeddings per species into `embeddings.<species>.caduceus.h5`.
-3. `python make.review.embedding.a2z.py`: computes the a2z embeddings and predictions per species into `embeddings.<species>.a2z.h5`.
-4. `python generate_review_predictions_hd5.py`: predicts every test-species sequence with the top-5 models of all five folds. Writes `predictions_<species>_{none,pred,emb,a2z}.tsv`, with 5 rows per sequence (one per fold) keyed by `gene-transcript`.
-   - The key is stored in 40 bytes, so longer keys (Vigna unguiculata) are shortened to their first 40 bytes.
-
-**EMPRES 0 predictions and validation (`Scripts/`)**
-
-5. `python Test_species_OHE_seqs_efficient.py --data_file data.review.csv --out_dir <test_OHE> [--chunk_size 10000] [--expected_rows N]`: cuts and one-hot encodes the TSS/TTS windows exactly as in SIEVE step 7. Writes `tss_OHE.npy`/`tts_OHE.npy`, `tss_sequences.npy`/`tts_sequences.npy`, `clean_metadata_exact_10000_original_5000_extracted.csv` (sorted by `array_index`) and per-species reports.
-6. `python generate_predictions_new_test_species.py --data_dir <test_OHE> --out_dir <models> --save_dir <results> --phyto_pred_file <reviews_pred_out_modelBC.csv> --top_x 5 --EMPRES_type 0 [--join_only]`: predicts every test-species sequence with the top-5 models of each fold. Writes one ensemble column per fold to `EMPRES_{type}_pred_new_test_species.csv`, then joins it onto the PhytoExpr test-species predictions on (gene, species, transcript) as `..._with_PhytoExpr.csv`.
-   - `--join_only` redoes only the join.
-   - `generate_predictions_new_test_species_from_Hai.py` takes the same options but writes only the standalone file (all metadata columns kept). It was written for last year's PhytoExpr-derived rows, which could not be joined safely.
-7. `python consolidate_test_species_predictions.py --input_dir <EMPRES1-4_predictions> --base_file <results>/EMPRES_0_pred_new_test_species_with_PhytoExpr.csv [--output_dir D] [--empres0_file F] [--key_bytes 40]`: adds the EMPRES 1-4 predictions from step 4 to the EMPRES 0 + PhytoExpr file from step 6. For each EMPRES 1-4 type and fold, the prediction is the mean of the fold's top-5 models, as for EMPRES 0. Rows are linked through the `gene-transcript` key, matched exactly or, for keys shortened to 40 bytes, on their first 40 bytes; keys that cannot be linked unambiguously are reported. Writes `EMPRES_{1-4}_pred_new_test_species.csv` and `EMPRES_all_models_pred_new_test_species_with_PhytoExpr.csv`, which holds all seven models.
-8. `python add_median_TPM_test_species.py --review data.review.csv --zip "10 species.zip" [--out_csv F] [--out_dir D] [--new_col median_TPM_runs]`: the `median_TPM` column of `data.review.csv` holds the mean TPM across RNA-seq runs. This script computes the median across runs for each gene from the per-run TPM tables in the zip (one `<Genus_species>_TPM.csv` per species), matching genes on species and exact gene ID, and stops if any gene cannot be matched. Writes a copy of `data.review.csv` with the median as a new column (`data.review.median_TPM.csv`) and a `median_TPM_check/` folder with the per-gene table `gene_mean_median_TPM.csv`, a per-species summary, a log and a figure of the mean and median distributions.
-9. `python validate_predictions_new_test_species_all_models.py --save_dir <results> --obs_table median_TPM_check/gene_mean_median_TPM.csv [--obs_col median_TPM] [--joined_file F] [--out_file F]`: scores PhytoExpr B, PhytoExpr C and EMPRES 0-4 on the all-models file against log10(1 + median TPM across runs), taken from `--obs_table`. Scoring is at gene level: the predictions of a gene's transcripts are averaged, so each gene counts once. MSE and Pearson r are computed per fold and for the mean of the five folds, per species and as the mean of the 10 per-species values. Writes `validation_test_species_all_models.csv`.
 
 ## Notes
 
