@@ -2,7 +2,7 @@
 """
 consolidate_test_species_predictions.py
 
-Data-management-only script (NOT part of the Regeffects/EMPRES GitHub repo).
+Data-management-only script.
 
 Consolidates Camous's per-species per-EMPRES-model TSV files for the 10
 held-out new test species into:
