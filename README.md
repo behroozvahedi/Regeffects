@@ -1,4 +1,4 @@
-# Regeffects / EMPRES
+# EMPRES (formerly Regeffects)
 
 EMPRES predicts gene expression, as log10(1 + TPM), from the DNA sequence around a gene's transcription start site (TSS) and transcription termination site (TTS). It is a two-branch 1D convolutional network: one branch reads a 5 kb TSS window, the other a 5 kb TTS window. There are five EMPRES types, which differ only in how the sequence is represented:
 
